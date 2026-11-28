@@ -137,3 +137,16 @@ cp .env.example .env
 7. 地址栏直接输 <http://localhost:5173/> → 被路由保护弹回 `/login`
 
 > 刷新页面时先进入 `checking` 态，由 `/auth/me` 让后端确认身份后才放行；任何 401 都会派发全局事件清空登录态。
+
+---
+
+## 第三天:任务助手对话页
+
+新增路由 `/chat`(受登录保护),基于 `@ag-ui/client` 的 HttpAgent 直连后端 AG-UI 接口:
+
+- 每次请求携带当前用户自己的令牌(`Authorization: Bearer`),身份跟着请求走,不加 Node Runtime;
+- 流式渲染:TEXT_MESSAGE_CONTENT 增量逐字上屏,非假打字机;工具调用期间显示"正在调用…"提示;
+- 多轮上下文:每轮把全部历史带回(`messages`),「新建对话」清空历史并更换 threadId;
+- 401 处理:与全局一致,派发 `auth:unauthorized` 事件,自动回登录页。
+
+自测:`pnpm build`(含 `tsc --noEmit`)通过;无头 Chrome 端到端(登录→发问→流式回复→截图)通过,控制台 0 错误,截图 `05-任务助手-alice.png`。

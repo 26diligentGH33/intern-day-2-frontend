@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { AuthProvider, useAuth } from './auth'
 import { LoginPage } from './pages/LoginPage'
 import { TodoPage } from './pages/TodoPage'
+import { ChatPage } from './pages/ChatPage'
 
 /** 未登录访问受保护页面时,记下来源地址,登录成功再回去 */
 function ProtectedRoute({ children }: { children: ReactNode }) {
@@ -48,6 +49,14 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <TodoPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/chat"
+            element={
+              <ProtectedRoute>
+                <ChatPage />
               </ProtectedRoute>
             }
           />
