@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { ApiError, request } from '../api'
 import { useAuth } from '../auth'
 import type { Todo } from '../types'
@@ -145,6 +146,12 @@ export function TodoPage() {
           {loggingOut ? '退出中…' : '退出登录'}
         </button>
       </header>
+
+      <nav className="app-nav">
+        <Link className="btn btn-ghost" to="/chat">
+          任务助手 →
+        </Link>
+      </nav>
 
       <section className="panel">
         <form className="todo-form" onSubmit={handleCreate}>
