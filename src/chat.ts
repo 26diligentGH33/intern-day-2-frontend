@@ -9,11 +9,19 @@
  *
  * 多轮上下文:后端 Agent 本身无状态,每轮由前端把历史消息完整带回
  * (AG-UI 协议的 messages 字段),"新建对话"即清空本地历史。
+ *
+ * 第四天新增:看门狗超时与错误文案脱敏(任务书 §七:失败要有上限、
+ * 不泄露内部细节,并提供合理重试)。
  */
 
 import { HttpAgent } from '@ag-ui/client'
 import type { BaseEvent, RunAgentInput, Message } from '@ag-ui/client'
 import { API_BASE_URL } from './api'
+
+/** 首个事件的最长等待:60 秒没有任何事件视为挂起 */
+const FIRST_EVENT_TIMEOUT_MS = 60_000
+/** 单轮最长运行时间:2 分钟,防止无限流 */
+const MAX_RUN_TIMEOUT_MS = 120_000
 
 export interface ChatMessage {
   id: string
@@ -46,7 +54,19 @@ export function newThreadId(): string {
   return newId()
 }
 
-/** 发起一轮对话:建立 SSE 事件流,边收边回调,流结束(或出错)时 Promise 结束。 */
+/** 把底层错误翻译成给用户看的文案:不透传堆栈和内部细节。 */
+export function friendlyChatError(error: unknown): string {
+  if (!(error instanceof Error)) return '对话失败，请稍后再试'
+  if (isUnauthorizedError(error)) return error.message
+  const raw = error.message
+  if (raw.includes('超时')) return raw
+  if (raw.length > 160 || /[<{]|Traceback|Exception/i.test(raw)) {
+    return 'AI 服务暂时不可用，请点击「重新发送」再试一次'
+  }
+  return raw
+}
+
+/** 发起一轮对话:建立 SSE 事件流,边收边回调,流结束(或出错/超时)时 Promise 结束。 */
 export async function runChatTurn(options: RunChatOptions): Promise<void> {
   const { token, history, text, threadId, onDelta, onToolCall } = options
 
@@ -76,25 +96,54 @@ export async function runChatTurn(options: RunChatOptions): Promise<void> {
   }
 
   await new Promise<void>((resolve, reject) => {
-    let rejected = false
-    agent.run(input).subscribe({
+    let settled = false
+    let firstEventSeen = false
+    let subscription: { unsubscribe(): void } | undefined
+
+    const firstTimer = setTimeout(() => {
+      if (!firstEventSeen) {
+        fail(new Error('AI 响应超时，请点击「重新发送」再试一次'))
+      }
+    }, FIRST_EVENT_TIMEOUT_MS)
+    const maxTimer = setTimeout(() => {
+      fail(new Error('AI 响应超时，请点击「重新发送」再试一次'))
+    }, MAX_RUN_TIMEOUT_MS)
+
+    const cleanup = () => {
+      clearTimeout(firstTimer)
+      clearTimeout(maxTimer)
+    }
+    function fail(err: Error): void {
+      if (settled) return
+      settled = true
+      cleanup()
+      subscription?.unsubscribe()
+      reject(err)
+    }
+    function finish(): void {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve()
+    }
+
+    subscription = agent.run(input).subscribe({
       next: (event: BaseEvent) => {
+        firstEventSeen = true
         if (event.type === 'TEXT_MESSAGE_CONTENT' && 'delta' in event) {
           onDelta((event as unknown as { delta: string }).delta)
         } else if (event.type === 'TOOL_CALL_START' && 'toolCallName' in event) {
           onToolCall?.((event as unknown as { toolCallName: string }).toolCallName)
         } else if (event.type === 'RUN_ERROR') {
-          rejected = true
           const detail = (event as unknown as { message?: string }).message
-          reject(new Error(detail ?? 'Agent 运行出错，请稍后再试'))
+          fail(new Error(detail ?? 'Agent 运行出错，请稍后再试'))
         }
       },
       error: (error: unknown) => {
-        rejected = true
-        reject(error instanceof Error ? error : new Error(String(error)))
+        fail(error instanceof Error ? error : new Error(String(error)))
       },
       complete: () => {
-        if (!rejected) resolve()
+        finish()
       },
     })
   })
