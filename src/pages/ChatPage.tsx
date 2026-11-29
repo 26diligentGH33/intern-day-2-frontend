@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth'
-import { isUnauthorizedError, newThreadId, runChatTurn } from '../chat'
+import { friendlyChatError, isUnauthorizedError, newThreadId, runChatTurn } from '../chat'
 import type { ChatMessage } from '../chat'
 
 interface UiMessage extends ChatMessage {
@@ -26,6 +26,8 @@ export function ChatPage() {
   const [running, setRunning] = useState(false)
   const [toolHint, setToolHint] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** 最后一次成功发出的用户输入,供「重新发送」复用 */
+  const lastSentRef = useRef<string | null>(null)
 
   const mountedRef = useRef(true)
   useEffect(() => {
@@ -41,14 +43,11 @@ export function ChatPage() {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight })
   }, [messages, toolHint])
 
-  const handleSend = useCallback(
-    async (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault()
-      const text = draft.trim()
+  const send = useCallback(
+    async (text: string) => {
       if (!text || running || !token) return
 
       const history = messages.map(({ id, role, content }) => ({ id, role, content }))
-      setDraft('')
       setRunning(true)
       setError(null)
       setToolHint(null)
@@ -87,7 +86,7 @@ export function ChatPage() {
           window.dispatchEvent(new Event('auth:unauthorized'))
           return
         }
-        setError(err instanceof Error ? err.message : '对话失败，请稍后再试')
+        setError(friendlyChatError(err))
       } finally {
         if (mountedRef.current) {
           setRunning(false)
@@ -102,8 +101,24 @@ export function ChatPage() {
         }
       }
     },
-    [draft, running, token, messages, threadId],
+    [running, token, messages, threadId],
   )
+
+  const handleSend = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault()
+      const text = draft.trim()
+      if (!text) return
+      setDraft('')
+      lastSentRef.current = text
+      void send(text)
+    },
+    [draft, send],
+  )
+
+  const handleRetry = useCallback(() => {
+    if (lastSentRef.current) void send(lastSentRef.current)
+  }, [send])
 
   function handleNewThread() {
     if (running) return
@@ -154,9 +169,14 @@ export function ChatPage() {
         </div>
 
         {error ? (
-          <p className="alert alert-error" role="alert">
-            {error}
-          </p>
+          <div className="chat-error" role="alert">
+            <p className="alert alert-error">{error}</p>
+            {!running && lastSentRef.current ? (
+              <button type="button" className="btn btn-ghost chat-retry" onClick={handleRetry}>
+                重新发送
+              </button>
+            ) : null}
+          </div>
         ) : null}
 
         <form className="chat-form" onSubmit={handleSend}>
